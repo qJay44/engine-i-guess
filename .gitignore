@@ -1,0 +1,4 @@
+.cache/
+Build/
+res/tex
+compile_commands.json

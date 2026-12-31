@@ -1,0 +1,9 @@
+if(DEFINED ENV{HOME})
+  set(USER_HOME_DIR "$ENV{HOME}")
+elseif(DEFINED ENV{USERPROFILE})
+  set(USER_HOME_DIR "$ENV{USERPROFILE}")
+else()
+  message(FATAL_ERROR "Could not determine home directory")
+endif()
+
+set(GLAD_PATH "${USER_HOME_DIR}/Libs/glad")
