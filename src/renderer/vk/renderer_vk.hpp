@@ -16,5 +16,20 @@ private:
   VkDevice m_device;
   Queue* m_queue;
   u32 m_numImages;
+  bool m_framebufferResized = true;
+
+  std::vector<VkCommandBuffer> m_cmdBufsScene;
+
+private:
+  void beginRendering(
+    VkCommandBuffer cmdBuf,
+    VkImageView colorView,
+    VkImageView depthView,
+    bool isFirstCommandBuffer
+  );
+
+  void endRendering(VkCommandBuffer cmdBuf);
+
+  void recordSceneCommandBuffers();
 };
 

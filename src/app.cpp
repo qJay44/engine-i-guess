@@ -1,4 +1,4 @@
-#include "app.hpp"
+#include "App.hpp"
 
 #include <GLFW/glfw3.h>
 #include "core/window.hpp"
@@ -27,10 +27,33 @@ App::App(int width, int height, RendererBackend rendererBackend) {
   glfwSetCursorPosCallback(m_renderer->m_window, windowCursorPosCallback);
   glfwSetFramebufferSizeCallback(m_renderer->m_window, windowFramebufferSizeCallback);
   glfwSetInputMode(m_renderer->m_window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+
+  m_camera.setPerspectiveProjection(glm::radians(60.f), windowGetAspectRatio(m_renderer->m_window), 0.1f, 100.f);
 }
 
 void App::render() {
+  FrameData frameData = {
+    .dt = 0.001f,
+  };
 
+  float prevTime = glfwGetTime() + 1e-6f;
+
+  LOG_DEBUG("Starting render loop");
+
+  while (!glfwWindowShouldClose(m_renderer->m_window)) {
+    glfwPollEvents();
+
+    float currTime = glfwGetTime();
+    float dt = currTime - prevTime;
+    prevTime = currTime;
+
+    frameData.dt = dt;
+
+    m_renderer->beginFrame(frameData);
+    m_renderer->endFrame();
+  }
+
+  LOG_DEBUG("Exitted render loop");
 }
 
 void App::destroy() {

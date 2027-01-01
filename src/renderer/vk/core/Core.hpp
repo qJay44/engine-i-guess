@@ -22,12 +22,15 @@ public:
   void allocateCommandBuffers(std::vector<VkCommandBuffer>& cmdBufs, const char* name = "");
   void copyBufferToImage(VkBuffer src, VkImage dst, VkExtent3D imgExtent, VkDeviceSize layerSize, u32 layerCount);
   void submitCopyCommand();
+  void recreateSwapchain();
 
-  VkDevice getDevice() const;
-  Queue& getQueue();
-  u32 getNumImages() const;
+  [[nodiscard]] VkDevice getDevice() const;
+  [[nodiscard]] u32 getNumImages() const;
+  [[nodiscard]] Queue& getQueue();
+  [[nodiscard]] BaseImage& getSwapchainColorImage(u32 idx);
+  [[nodiscard]] BaseImage& getSwapchainDepthImage(u32 idx);
 
-  template <typename T>
+  template<typename T>
   constexpr void setObjectName(T handle, const char* name) {
     static auto pfnSetName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
       vkGetInstanceProcAddr(m_instance, "vkSetDebugUtilsObjectNameEXT")
@@ -46,8 +49,19 @@ public:
 
   void createTextureFromData(const struct TextureDescriptor& desc);
 
+  void beginDynamicRendering(
+    VkCommandBuffer cmdBuf,
+    VkImageView colorView,
+    VkImageView depthView,
+    VkClearValue* clearColor,
+    VkClearValue* clearDepth
+  );
+
+  void endDynamicRendering(VkCommandBuffer cmdBuf);
+
   void freeCommandBuffers(VkCommandBuffer* cmdBufs, u32 count);
   void freeCommandBuffers(std::vector<VkCommandBuffer>& cmdBufs);
+
   void destroy();
 
 private:
@@ -71,8 +85,8 @@ private:
   Queue m_queue;
   VkCommandBuffer m_copyCmdBuf;
 
-  std::vector<BaseImage> m_swapchainImages;
-  std::vector<Texture> m_depthImages;
+  std::vector<BaseImage> m_swapchainColorImages;
+  std::vector<Texture> m_swapchainDepthImages;
 
 private:
   void populateInstanceVersion();
@@ -114,5 +128,15 @@ private:
     VkImageLayout oldLayout,
     VkImageLayout newLayout
   );
+
+  void destroyDepthResources();
+  void destroyQueue();
+  void destroyCommandBufferPool();
+  void destroySwapchain();
+  void destroyLogicalDevice();
+  void destroyPhysicalDevice();
+  void destroySurface();
+  void destroyDebugMessengerCallback();
+  void destroyInstance();
 };
 

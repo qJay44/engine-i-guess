@@ -1,6 +1,6 @@
 #pragma once
 
-#include "base_image.hpp"
+#include "BaseImage.hpp"
 
 struct Texture : public BaseImage {
   class Core* m_core;

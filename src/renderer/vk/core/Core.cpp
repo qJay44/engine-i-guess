@@ -1,5 +1,4 @@
 #include "Core.hpp"
-// TODO: Queue
 
 #ifdef NDEBUG
 constexpr bool ENABLED_VALIADATION_LAYERS = false;
@@ -148,7 +147,7 @@ void Core::allocateCommandBuffers(VkCommandBuffer* cmdBufs, u32 count, const cha
   CHECK_VK_RESULT(res, "vkCreateImageView");
 
   for (u32 i = 0; i < count; i++)
-    setObjectName(cmdBufs[i], std::format("%s: %u", name, i).c_str());
+    setObjectName(cmdBufs[i], std::format("{}: {}", name, i).c_str());
 
   LOG_DEBUGf("Command buffers allocated: [%u]", count);
 }
@@ -202,9 +201,45 @@ void Core::submitCopyCommand() {
   m_queue.waitIdle();
 }
 
+void Core::recreateSwapchain() {
+  int width = 0, height = 0;
+  glfwGetFramebufferSize(m_window, &width, &height);
+
+  while (!width || !height) {
+    glfwWaitEvents();
+    glfwGetFramebufferSize(m_window, &width, &height);
+  }
+
+  VkExtent2D extent = {
+    .width  = (u32)width,
+    .height = (u32)height,
+  };
+
+  size_t prevNumImages = m_swapchainColorImages.size();
+
+  vkDeviceWaitIdle(m_device);
+
+  LOG_DEBUG("---------------------------------------- Vulkan Swapchian recreation ---------------------------------------");
+
+  destroySwapchain();
+  createSwapchain(extent);
+
+  destroyQueue();
+  createQueue();
+
+  if (prevNumImages != m_swapchainColorImages.size())
+    LOG_ERRORf(
+      "Previous number of images [%zu] is different from the new one [%zu]. "
+      "\nNeed to reallocate everything related to the number of images...",
+      prevNumImages,
+      m_swapchainColorImages.size());
+}
+
 VkDevice Core::getDevice() const { return m_device; }
-Queue &Core::getQueue() { return m_queue; }
-u32 Core::getNumImages() const { return m_swapchainImages.size(); }
+u32 Core::getNumImages() const { return m_swapchainColorImages.size(); }
+Queue& Core::getQueue() { return m_queue; }
+BaseImage& Core::getSwapchainColorImage(u32 idx) { assert(idx < m_swapchainColorImages.size()); return m_swapchainColorImages[idx]; }
+BaseImage& Core::getSwapchainDepthImage(u32 idx) { assert(idx < m_swapchainColorImages.size()); return m_swapchainDepthImages[idx]; }
 
 void Core::createTextureFromData(const TextureDescriptor& desc) {
   u32 mipLevels = createTextureImageFromData(desc);
@@ -217,6 +252,80 @@ void Core::createTextureFromData(const TextureDescriptor& desc) {
   LOG_DEBUG("Created texture from data");
 }
 
+void Core::beginDynamicRendering(
+  VkCommandBuffer cmdBuf,
+  VkImageView colorView,
+  VkImageView depthView,
+  VkClearValue* clearColor,
+  VkClearValue* clearDepth
+) {
+  bool useColor = colorView != VK_NULL_HANDLE;
+  bool useDepth = depthView != VK_NULL_HANDLE;
+
+  VkRenderingAttachmentInfoKHR colorAttachment = {
+    .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
+    .pNext = nullptr,
+    .imageView = colorView,
+    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+    .resolveMode = VK_RESOLVE_MODE_NONE,
+    .resolveImageView = VK_NULL_HANDLE,
+    .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    .loadOp = clearColor ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+    .clearValue = clearColor ? *clearColor : VkClearValue{},
+  };
+
+  VkRenderingAttachmentInfoKHR depthAttachment = {
+    .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR,
+    .pNext = nullptr,
+    .imageView = depthView,
+    .imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    .resolveMode = VK_RESOLVE_MODE_NONE,
+    .resolveImageView = VK_NULL_HANDLE,
+    .resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+    .loadOp = clearDepth ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
+    .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+    .clearValue = clearDepth ? *clearDepth : VkClearValue{},
+  };
+
+  VkRenderingInfoKHR renderingInfo = {
+    .sType = VK_STRUCTURE_TYPE_RENDERING_INFO_KHR,
+    .pNext = nullptr,
+    .flags = 0,
+    .renderArea = {{0, 0}, utils::vk::getWindowExtent(m_window)},
+    .layerCount = 1,
+    .viewMask = 0,
+    .colorAttachmentCount = 1,
+    .pColorAttachments = useColor ? &colorAttachment : NULL,
+    .pDepthAttachment = useDepth ? &depthAttachment : NULL,
+    .pStencilAttachment = NULL,
+  };
+
+  VkExtent2D winExtent = utils::vk::getWindowExtent(m_window);
+
+  VkViewport viewport = {
+    .x = 0.f,
+    .y = (float)(winExtent.height),
+    .width = (float)(winExtent.width),
+    .height = -(float)(winExtent.height),
+    .minDepth = 0.f,
+    .maxDepth = 1.f,
+  };
+
+  VkRect2D scissor = {
+    .offset = {},
+    .extent = winExtent,
+  };
+
+  vkCmdBeginRendering(cmdBuf, &renderingInfo);
+  vkCmdSetViewport(cmdBuf, 0, 1, &viewport);
+  vkCmdSetScissor(cmdBuf, 0, 1, &scissor);
+}
+
+void Core::endDynamicRendering(VkCommandBuffer cmdBuf) {
+  vkCmdEndRendering(cmdBuf);
+}
+
 void Core::freeCommandBuffers(VkCommandBuffer* cmdBufs, u32 count) {
   assert(cmdBufs);
   m_queue.waitIdle();
@@ -227,6 +336,22 @@ void Core::freeCommandBuffers(VkCommandBuffer* cmdBufs, u32 count) {
 void Core::freeCommandBuffers(std::vector<VkCommandBuffer>& cmdBufs) {
   assert(!cmdBufs.empty());
   freeCommandBuffers(cmdBufs.data(), cmdBufs.size());
+}
+
+void Core::destroy() {
+  freeCommandBuffers(&m_copyCmdBuf, 1);
+
+  destroyDepthResources();
+  destroyQueue();
+  destroyCommandBufferPool();
+  destroySwapchain();
+  destroyLogicalDevice();
+  destroyPhysicalDevice();
+  destroySurface();
+  destroyDebugMessengerCallback();
+  destroyInstance();
+
+  LOG_DEBUG("Destroyed all Core resources");
 }
 
 void Core::populateInstanceVersion() {
@@ -291,7 +416,7 @@ void Core::createInstance(const char* appName) {
 }
 
 void Core::createDebugMessengerCallback() {
-  if (!ENABLED_VALIADATION_LAYERS)
+  if constexpr (!ENABLED_VALIADATION_LAYERS)
     return;
 
   VkDebugUtilsMessengerCreateInfoEXT createInfo = {
@@ -467,25 +592,25 @@ void Core::createSwapchain(VkExtent2D windowExtent) {
     .oldSwapchain = VK_NULL_HANDLE,
   };
 
-  VkResult res = vkCreateSwapchainKHR(m_device, &swapchainCreateInfo, NULL, &m_swapchain);
+  VkResult res = vkCreateSwapchainKHR(m_device, &swapchainCreateInfo, nullptr, &m_swapchain);
   CHECK_VK_RESULT(res, "vkCreateSwapchainKHR");
 
   u32 numSwapchainImages;
-  res = vkGetSwapchainImagesKHR(m_device, m_swapchain, &numSwapchainImages, NULL);
+  res = vkGetSwapchainImagesKHR(m_device, m_swapchain, &numSwapchainImages, nullptr);
   CHECK_VK_RESULT(res, "vkGetSwapchainImagesKHR (1)");
   assert(numImages == numSwapchainImages);
   LOG_DEBUGf("Num images: [%u]", numSwapchainImages);
 
   std::vector<VkImage> images(numSwapchainImages);
-  m_swapchainImages.resize(numSwapchainImages);
+  m_swapchainColorImages.resize(numSwapchainImages);
   res = vkGetSwapchainImagesKHR(m_device, m_swapchain, &numSwapchainImages, images.data());
   CHECK_VK_RESULT(res, "vkGetSwapchainImagesKHR (2)");
 
   for (u32 i = 0; i < numSwapchainImages; i++) {
-    Texture* dummy = (Texture*)&m_swapchainImages[i];
+    Texture* dummy = (Texture*)&m_swapchainColorImages[i];
     dummy->m_core = this;
 
-    m_swapchainImages[i] = BaseImage{
+    m_swapchainColorImages[i] = BaseImage{
       .m_layout = VK_IMAGE_LAYOUT_UNDEFINED,
       .m_format = m_swapchainSurfaceFormat.format,
       .m_isSwapchainImage = true,
@@ -498,9 +623,9 @@ void Core::createSwapchain(VkExtent2D windowExtent) {
     desc.format = m_swapchainSurfaceFormat.format;
     desc.aspectFlags = VK_IMAGE_ASPECT_COLOR_BIT;
 
-    m_swapchainImages[i].m_imageView = wrappers::vk::createImageView(m_device, 1, desc),
+    m_swapchainColorImages[i].m_imageView = wrappers::vk::createImageView(m_device, 1, desc),
 
-    setObjectName(m_swapchainImages[i].m_image, m_swapchainImages[i].m_name);
+    setObjectName(m_swapchainColorImages[i].m_image, m_swapchainColorImages[i].m_name);
   }
 
   LOG_DEBUG("Created swapchain");
@@ -514,17 +639,17 @@ void Core::createCommandBufferPool() {
     .queueFamilyIndex = m_queueFamily,
   };
 
-  VkResult res = vkCreateCommandPool(m_device, &cmdPoolCreateInfo, NULL, &m_cmdBufPool);
+  VkResult res = vkCreateCommandPool(m_device, &cmdPoolCreateInfo, nullptr, &m_cmdBufPool);
   CHECK_VK_RESULT(res, "vkCreateCommandPool");
   LOG_DEBUG("Created command buffer pool");
 }
 
 void Core::createQueue() {
-  m_queue.init(m_device, m_swapchain, m_queueFamily, 0, m_swapchainImages.size());
+  m_queue.init(m_device, m_swapchain, m_queueFamily, 0, m_swapchainColorImages.size());
 }
 
 void Core::createDepthResources() {
-  m_depthImages.resize(m_swapchainImages.size());
+  m_swapchainDepthImages.resize(m_swapchainColorImages.size());
 
   VkExtent2D windowExtent = utils::vk::getWindowExtent(m_window);
   VkExtent3D depthExtent = {
@@ -541,8 +666,8 @@ void Core::createDepthResources() {
   VkImageLayout newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
   u32 mipLevels = 1;
 
-  for (u32 i = 0; i < m_swapchainImages.size(); i++) {
-    Texture& tex = m_depthImages[i];
+  for (u32 i = 0; i < m_swapchainColorImages.size(); i++) {
+    Texture& tex = m_swapchainDepthImages[i];
     tex.init(this, std::format("Swapchain [{}] depth image", i).c_str());
 
     TextureDescriptor desc{};
@@ -609,7 +734,7 @@ void Core::createImage(
     .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
   };
 
-  VkResult res = vkCreateImage(m_device, &imgInfo, NULL, &desc.tex->m_image);
+  VkResult res = vkCreateImage(m_device, &imgInfo, nullptr, &desc.tex->m_image);
   CHECK_VK_RESULT(res, "vkCreateImage");
 
   VkMemoryRequirements memReqs{};
@@ -625,7 +750,7 @@ void Core::createImage(
     .memoryTypeIndex = memTypeIndex,
   };
 
-  res = vkAllocateMemory(m_device, &memAllocInfo, NULL, &desc.tex->m_mem);
+  res = vkAllocateMemory(m_device, &memAllocInfo, nullptr, &desc.tex->m_mem);
   CHECK_VK_RESULT(res, "vkAllocateMemory");
 
   // Step 5: bind memory
@@ -741,5 +866,63 @@ void Core::transitionImageLayout(
   wrappers::vk::imageMemBarrier(m_copyCmdBuf, tex->m_image, format, layerCount, mipLevels, 0, oldLayout, newLayout);
   wrappers::vk::endCommandBuffer(m_copyCmdBuf);
   submitCopyCommand();
+}
+
+void Core::destroyDepthResources() {
+  for (Texture& tex : m_swapchainDepthImages)
+    tex.destroy();
+  LOG_DEBUGf("Destroyed [%zu] depth resources", m_swapchainDepthImages.size());
+}
+
+void Core::destroyQueue() {
+  m_queue.destroy();
+  LOG_DEBUG("Destroyed queue");
+}
+
+void Core::destroyCommandBufferPool() {
+  vkDestroyCommandPool(m_device, m_cmdBufPool, nullptr);
+  LOG_DEBUG("Destroyed command buffer pool");
+}
+
+void Core::destroySwapchain() {
+  for (BaseImage& bi : m_swapchainColorImages)
+    bi.destroy(m_device);
+  vkDestroySwapchainKHR(m_device, m_swapchain, nullptr);
+  LOG_DEBUGf("Destroyed [%zu] swapchain images and swapchain", m_swapchainColorImages.size());
+}
+
+void Core::destroyLogicalDevice() {
+  vkDestroyDevice(m_device, nullptr);
+  LOG_DEBUG("Destroyed logical device");
+}
+
+void Core::destroyPhysicalDevice() {
+  // Nothing to do here for now
+}
+
+void Core::destroySurface() {
+  auto func = (PFN_vkDestroySurfaceKHR)vkGetInstanceProcAddr(m_instance, "vkDestroySurfaceKHR");
+  if (!func)
+    LOG_ERROR("Can't find address of the \"vkDestroySurfaceKHR\" function");
+
+  func(m_instance, m_surface, nullptr);
+  LOG_DEBUG("Destroyed surface");
+}
+
+void Core::destroyDebugMessengerCallback() {
+  if constexpr (!ENABLED_VALIADATION_LAYERS)
+    return;
+
+  auto func = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(m_instance, "vkDestroyDebugUtilsMessengerEXT");
+  if (!func)
+    LOG_ERROR("Can't find address of the \"vkDestroyDebugUtilsMessengerEXT\" function");
+
+  func(m_instance, m_debugMessenger, NULL);
+  LOG_DEBUG("Destroyed debug messenger");
+}
+
+void Core::destroyInstance() {
+  vkDestroyInstance(m_instance, nullptr);
+  LOG_DEBUG("Destroyed instance");
 }
 

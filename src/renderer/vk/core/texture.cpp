@@ -36,3 +36,15 @@ void Texture::loadFromMemory_2D(const void* data, size_t dataSize, VkFormat form
   m_core->createTextureFromData(desc);
 }
 
+void Texture::destroy() {
+  VkDevice device = m_core->getDevice();
+
+  BaseImage::destroy(device);
+
+  if (m_mem     != VK_NULL_HANDLE) vkFreeMemory(device, m_mem, nullptr);
+  if (m_sampler != VK_NULL_HANDLE) vkDestroySampler(device, m_sampler, nullptr);
+
+  m_mem     = VK_NULL_HANDLE;
+  m_sampler = VK_NULL_HANDLE;
+}
+
